@@ -7,7 +7,7 @@ COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 
-FROM registry.access.redhat.com/ubi9/nodejs-22
+FROM registry.access.redhat.com/ubi9/nodejs-22-minimal
 
 ENV NODE_ENV=production
 
