@@ -30,4 +30,4 @@ const connectDB = async () => {
   }
 };
 
-module.exports = connectDB;DB;
+module.exports = connectDB;
