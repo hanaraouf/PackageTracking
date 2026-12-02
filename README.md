@@ -5,7 +5,7 @@ Only the items I decided. Everything not listed here is still open for the other
 
 | Item | What I set |
 |---|---|
-| Image name and tag | `docker.io/hana6/slb-backend:1.0` |
+| backend Image name and tag | `docker.io/hana6/slb-backend:1.0` |
 | Backend port | `3000` (inside the container and published as `3000:3000`) |
 | Backend container/service name | `backend` (the frontend's nginx should proxy to `http://backend:3000`) |
 | Database hostname the backend expects | `database` (this is the default for `DB_HOST`. Change `DB_HOST` if the DB container gets a different name) |
