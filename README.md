@@ -43,3 +43,17 @@ There is no separate `db_root_password`. The same `db_password` secret is used f
 - Database image name, tag, and container name (Person 3)
 - Volume names, for example `db_data` (Person 3)
 - Final network name and compose service names (Person 4)
+
+# Names and values set by Person 2 (Frontend)
+
+| Item | What I set |
+|---|---|
+| Frontend image name and tag | `docker.io/DOCKERHUB_USER/slb-frontend:1.0` |
+| Frontend port | `8080` inside the container (nginx runs as non-root, so it can't use 80), published as `8080:8080` |
+| Frontend container/service name | `frontend` |
+| How the frontend reaches the backend | nginx forwards `/api/` to `BACKEND_URL`, default `http://backend:3000` |
+| Health check | `GET /healthz` returns `200` |
+| Secrets | none needed by the frontend |
+| Backend `CORS_ORIGIN` | `http://localhost:8080` (not strictly needed, since the browser only talks to nginx) |
+
+Details, build and run commands: [frontend/README.md](frontend/README.md)

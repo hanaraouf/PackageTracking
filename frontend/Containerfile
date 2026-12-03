@@ -1,0 +1,34 @@
+# ---------- Stage 1: build the Angular app ----------
+FROM docker.io/library/node:22-alpine AS build
+
+WORKDIR /app
+
+# Install dependencies first, so this layer is reused when only the source changes
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+COPY angular.json tsconfig.json tsconfig.app.json ./
+COPY public ./public
+COPY src ./src
+RUN npx ng build --configuration production
+
+
+# ---------- Stage 2: serve the static files with nginx (non-root) ----------
+# nginx-unprivileged runs as user "nginx" (uid 101) and listens on 8080 instead of 80
+FROM docker.io/nginxinc/nginx-unprivileged:1.28-alpine
+
+# Where nginx sends /api requests. "backend" is the backend container name on the Podman network.
+# NGINX_ENTRYPOINT_LOCAL_RESOLVERS makes nginx use the network's DNS (from /etc/resolv.conf).
+ENV BACKEND_URL=http://backend:3000 \
+    NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
+
+# The nginx entrypoint fills ${BACKEND_URL} into this template at start-up
+COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
+
+# Only the built output is copied; Node, npm and the source code stay in the build stage.
+# Files stay owned by root, so the nginx user can read them but not change them.
+COPY --from=build /app/dist/packagetracking-frontend/browser /usr/share/nginx/html
+
+USER 101
+
+EXPOSE 8080

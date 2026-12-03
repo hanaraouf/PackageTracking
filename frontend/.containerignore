@@ -1,0 +1,14 @@
+node_modules
+dist
+.angular
+.git
+.gitignore
+.gitattributes
+.vscode
+.idea
+.editorconfig
+.prettierrc
+*.md
+**/*.spec.ts
+Containerfile
+.containerignore
