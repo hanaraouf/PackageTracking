@@ -48,7 +48,7 @@ There is no separate `db_root_password`. The same `db_password` secret is used f
 
 | Item | What I set |
 |---|---|
-| Frontend image name and tag | `docker.io/DOCKERHUB_USER/slb-frontend:1.0` |
+| Frontend image name and tag | `docker.io/hala280/slb-frontend:1.0` |
 | Frontend port | `8080` inside the container (nginx runs as non-root, so it can't use 80), published as `8080:8080` |
 | Frontend container/service name | `frontend` |
 | How the frontend reaches the backend | nginx forwards `/api/` to `BACKEND_URL`, default `http://backend:3000` |

@@ -12,7 +12,7 @@
 
 | Item | Value |
 |---|---|
-| Image name and tag | `docker.io/DOCKERHUB_USER/slb-frontend:1.0` |
+| Image name and tag | `docker.io/hala280/slb-frontend:1.0` |
 | Container port | `8080` |
 | Published port | `8080:8080` (open http://localhost:8080) |
 | Container / service name | `frontend` |
@@ -27,9 +27,9 @@ The backend should set `CORS_ORIGIN=http://localhost:8080`. It isn't strictly ne
 Run from the repository root:
 
 ```
-podman build -t docker.io/DOCKERHUB_USER/slb-frontend:1.0 ./frontend
+podman build -t docker.io/hala280/slb-frontend:1.0 ./frontend
 podman login docker.io
-podman push docker.io/DOCKERHUB_USER/slb-frontend:1.0
+podman push docker.io/hala280/slb-frontend:1.0
 ```
 
 ## Run (manual approach)
@@ -37,7 +37,7 @@ podman push docker.io/DOCKERHUB_USER/slb-frontend:1.0
 The backend must be on the same network with the name `backend`:
 
 ```
-podman run -d --name frontend --network slb-net -p 8080:8080 docker.io/DOCKERHUB_USER/slb-frontend:1.0
+podman run -d --name frontend --network slb-net -p 8080:8080 docker.io/hala280/slb-frontend:1.0
 ```
 
 If the backend container has another name: add `-e BACKEND_URL=http://<name>:3000`.
