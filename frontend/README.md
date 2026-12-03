@@ -1,4 +1,4 @@
-# Frontend (Angular + nginx), Person 2
+# Frontend (Angular + nginx)
 
 ## How it works
 
@@ -8,7 +8,7 @@
 - nginx looks up `backend` through the Podman network DNS on each request, so the frontend can start before the backend and keeps working if the backend container is recreated.
 - Angular routes (`/login`, `/my-orders`, `/orders/:id`, ...) work on page refresh because nginx falls back to `index.html`.
 
-## Values set by Person 2
+## Settings
 
 | Item | Value |
 |---|---|
