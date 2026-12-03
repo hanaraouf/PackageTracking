@@ -1,0 +1,5 @@
+# Files used inside Linux containers must keep LF line endings, even when cloned on Windows
+Containerfile        text eol=lf
+.containerignore     text eol=lf
+nginx/*.template     text eol=lf
+*.sh                 text eol=lf

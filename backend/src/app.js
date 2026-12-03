@@ -12,5 +12,6 @@ app.get('/health', (req, res) => res.json({ status: 'ok' }));
 // routes
 app.use('/api/auth', require('./routes/auth_routes'));
 app.use('/api/orders', require('./routes/order_routes'));
+app.use('/api/courier', require('./routes/courier_routes'));
 module.exports = app;
 
