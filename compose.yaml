@@ -1,0 +1,66 @@
+services:
+  database:
+    image: docker.io/salmaelnahas123/slb-database:1.0
+    container_name: database
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD_FILE: /run/secrets/db_password
+      MONGO_INITDB_DATABASE: packagetracking
+    secrets:
+      - db_password
+    volumes:
+      - slb_db_data:/data/db
+    networks:
+      - slb-net
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval \"db.adminCommand('ping').ok\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  backend:
+    image: docker.io/hana6/slb-backend:1.0
+    container_name: backend
+    environment:
+      DB_HOST: database
+      DB_PORT: "27017"
+      DB_NAME: packagetracking
+      DB_USER: admin
+      DB_PASSWORD_FILE: /run/secrets/db_password
+      JWT_SECRET_FILE: /run/secrets/jwt_secret
+      PORT: "3000"
+      CORS_ORIGIN: http://localhost:8080
+    secrets:
+      - db_password
+      - jwt_secret
+    ports:
+      - "3000:3000"
+    networks:
+      - slb-net
+    depends_on:
+      database:
+        condition: service_healthy
+
+  frontend:
+    image: docker.io/hala280/slb-frontend:1.0
+    container_name: frontend
+    ports:
+      - "8080:8080"
+    networks:
+      - slb-net
+    depends_on:
+      - backend
+
+networks:
+  slb-net:
+
+volumes:
+  slb_db_data:
+    name: slb_db_data
+
+secrets:
+  db_password:
+    external: true
+  jwt_secret:
+    external: true
