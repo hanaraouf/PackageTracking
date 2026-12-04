@@ -1,14 +1,10 @@
-# Start from the official MongoDB image
 FROM docker.io/library/mongo:7.0
 
 COPY init/ /docker-entrypoint-initdb.d/
-# Make the script executable
-RUN chmod +x /docker-entrypoint-initdb.d/*.sh
 
-# Tell MongoDB to read the username and password from the secret files
-ENV MONGO_INITDB_ROOT_USERNAME_FILE=/run/secrets/db_user \
+ENV MONGO_INITDB_ROOT_USERNAME=admin \
     MONGO_INITDB_ROOT_PASSWORD_FILE=/run/secrets/db_password \
-    MONGO_INITDB_DATABASE=slb
+    MONGO_INITDB_DATABASE=packagetracking
 
 EXPOSE 27017
 
