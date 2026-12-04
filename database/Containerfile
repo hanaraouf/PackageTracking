@@ -1,0 +1,12 @@
+FROM docker.io/library/mongo:7.0
+
+COPY init/ /docker-entrypoint-initdb.d/
+
+ENV MONGO_INITDB_ROOT_USERNAME=admin \
+    MONGO_INITDB_ROOT_PASSWORD_FILE=/run/secrets/db_password \
+    MONGO_INITDB_DATABASE=packagetracking
+
+EXPOSE 27017
+
+HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=5 \
+  CMD mongosh --quiet --eval "db.adminCommand('ping').ok" || exit 1
