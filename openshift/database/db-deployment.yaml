@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: database
+  labels:
+    app: database
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: database
+  template:
+    metadata:
+      labels:
+        app: database
+    spec:
+      containers:
+        - name: mongodb
+          image: docker.io/salmaelnahas123/slb-database:1.0
+          ports:
+            - containerPort: 27017
+          env:
+            - name: MONGO_INITDB_ROOT_USERNAME
+              value: admin
+            - name: MONGO_INITDB_ROOT_PASSWORD_FILE
+              value: /run/secrets/db_password
+            - name: MONGO_INITDB_DATABASE
+              value: packagetracking
+            - name: HOME
+              value: /tmp
+          volumeMounts:
+            - name: db-data
+              mountPath: /data/db
+            - name: db-password
+              mountPath: /run/secrets/db_password
+              subPath: db_password
+              readOnly: true
+      volumes:
+        - name: db-data
+          persistentVolumeClaim:
+            claimName: db-data
+        - name: db-password
+          secret:
+            secretName: db-secret
