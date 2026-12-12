@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-config
+data:
+  DB_HOST: database
+  DB_PORT: "27017"
+  DB_NAME: packagetracking
+  DB_USER: admin
+  PORT: "3000"
+  CORS_ORIGIN: "http://localhost:8080" #only a placeholder. Once Member 4 creates the frontend Route, you'll change it to that https://... URL
