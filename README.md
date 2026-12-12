@@ -1,7 +1,9 @@
-# PackageTracking (Phase 2: Podman)
+# PackageTracking (Phase 2: Podman, Phase 3: OpenShift)
 
 A package delivery tracking app: customers create delivery orders, an admin assigns them to couriers, and couriers update each order until it is delivered.
-This phase runs the whole app in three Podman containers: **frontend**, **backend**, and **database**.
+
+- **Phase 2** runs the whole app in three Podman containers: **frontend**, **backend**, and **database**.
+- **Phase 3** deploys the same app on **OpenShift** and exposes it through a public Route (see [Phase 3: OpenShift](#phase-3-openshift)).
 
 ## Project structure
 
@@ -10,7 +12,10 @@ This phase runs the whole app in three Podman containers: **frontend**, **backen
 | `backend/` | Node.js/Express API and its `Containerfile` |
 | `frontend/` | Angular app, nginx config, and its `Containerfile` |
 | `database/` | MongoDB configuration and its `Containerfile` |
-| `compose.yaml` | Runs all three containers together |
+| `compose.yaml` | Runs all three containers together (Phase 2) |
+| `openshift/database/` | Phase 3: database Secret, PVC, Deployment, Service |
+| `openshift/backend/` | Phase 3: backend ConfigMap, Deployment, Service |
+| `openshift/backend/s2i/` | Phase 3 bonus: backend ImageStream, BuildConfig, S2I Deployment |
 
 ## How the containers connect
 
@@ -245,3 +250,201 @@ Customers register through the app.
 - Passwords come from Podman secrets, not from the code or the images.
 
 More details: [backend/README.md](backend/README.md), [frontend/README.md](frontend/README.md)
+
+---
+
+# Phase 3: OpenShift
+
+Phase 3 deploys the same three containers on OpenShift (Red Hat Developer Sandbox). Each part is described with Kubernetes objects in YAML files under `openshift/`, and the app is reached through a public Route.
+
+## Tools needed
+
+| Tool | Purpose |
+|---|---|
+| OpenShift cluster | The Red Hat Developer Sandbox (free) at https://developers.redhat.com/developer-sandbox |
+| `oc` CLI | Sends the YAML files and commands to the cluster (download it from the console: `?` icon, then **Command line tools**) |
+| Git | Clones this repository |
+| Postman or `curl` | Tests the deployed API |
+
+## Podman concepts and their OpenShift equivalents
+
+| Phase 2 (Podman) | Phase 3 (OpenShift) |
+|---|---|
+| `podman run` | **Deployment** (keeps the pod running and restarts it if it crashes) |
+| Container name on the network | **Service** (stable internal name and address) |
+| `podman secret` | **Secret** |
+| `-e VAR=value` | **ConfigMap** (settings) and **Secret** (passwords) |
+| `podman volume` | **PVC** (PersistentVolumeClaim, a request for storage) |
+| `-p 8080:8080` | **Route** (public URL) |
+
+## Prepare the cluster
+
+1. Log in to the Sandbox web console, click your username (top right), then **Copy login command**, then **Display Token**.
+2. Paste the `oc login --token=... --server=...` line into a terminal. Do not share or commit the token.
+3. Select the project and check you are in it:
+   ```
+   oc project hana6-dev
+   oc get pods
+   ```
+
+All members must deploy into the same project, because the objects find each other by Service name.
+
+## Naming contract
+
+These names must match across all YAML files.
+
+| Object | Name | Details |
+|---|---|---|
+| Service (database) | `database` | port 27017, internal only |
+| Service (backend) | `backend` | port 3000, internal only |
+| Secret (database password) | `db-secret` | key `db_password` |
+| Secret (JWT) | `jwt-secret` | key `jwt_secret` |
+| ConfigMap (backend) | `backend-config` | non-secret backend settings |
+| PVC | `db-data` | 1Gi, `ReadWriteOnce` |
+
+## Database (Member 1)
+
+Files in `openshift/database/`:
+
+| File | Object | Purpose |
+|---|---|---|
+| `db-secret.yaml` | Secret `db-secret` | Holds the MongoDB root password (key `db_password`) |
+| `db-pvc.yaml` | PVC `db-data` | 1Gi of storage that survives pod restarts |
+| `db-deployment.yaml` | Deployment `database` | Runs `docker.io/salmaelnahas123/slb-database:1.0` with the PVC at `/data/db` |
+| `db-service.yaml` | Service `database` | Internal address `database:27017` |
+
+How it works:
+
+- **Secret:** the file in the repository contains only a placeholder value. Create the real secret with a command and do not apply the placeholder:
+  ```
+  oc create secret generic db-secret --from-literal=db_password=<choose-a-password>
+  ```
+- **PVC and PV:** the PVC asks the cluster for storage and OpenShift provides a PersistentVolume that satisfies it. The data lives there, so deleting the pod does not delete the users and orders.
+- **Deployment:** uses the `Recreate` strategy, because the volume can only be used by one pod at a time. The password is mounted as a single file with `subPath`, because mounting the whole `/run/secrets` folder breaks on OpenShift:
+  ```yaml
+  - name: db-password
+    mountPath: /run/secrets/db_password
+    subPath: db_password
+    readOnly: true
+  ```
+  `MONGO_INITDB_ROOT_PASSWORD_FILE` points at that file. `HOME=/tmp` is set because OpenShift runs the container as a random non-root user.
+- **Schema and seed data:** the database image (`database/init/init-db.sh`) creates the unique email index and the admin and courier accounts the first time it starts with an empty volume.
+- **Service:** the default type is `ClusterIP`, so the database is reachable only from inside the cluster. It has no Route, so the internet can never reach it. Only the backend talks to it.
+
+## Backend (Member 2)
+
+Files in `openshift/backend/`:
+
+| File | Object | Purpose |
+|---|---|---|
+| `backend-configmap.yaml` | ConfigMap `backend-config` | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `PORT`, `CORS_ORIGIN` |
+| `backend-deployment.yaml` | Deployment `backend` | Runs `docker.io/hana6/slb-backend:1.0` |
+| `backend-service.yaml` | Service `backend` | Internal address `backend:3000` |
+
+How it works:
+
+- **ConfigMap:** holds the non-secret settings. The Deployment loads every key as an environment variable with `envFrom`.
+- **Secrets:** the database password comes from Member 1's `db-secret`, and the token-signing secret from `jwt-secret`. Both are mounted as single files with `subPath` (`/run/secrets/db_password` and `/run/secrets/jwt_secret`), and the app reads them through `DB_PASSWORD_FILE` and `JWT_SECRET_FILE`. Create `jwt-secret` with a command, because its value must not be in the repository:
+  ```
+  oc create secret generic jwt-secret --from-literal=jwt_secret=<choose-a-secret>
+  ```
+- **Probes:** the readiness probe (`GET /health`) tells OpenShift when the pod may receive traffic, and the liveness probe (`GET /health`) restarts the pod if it stops responding.
+- **Resources:** requests of `100m` CPU and `128Mi` memory (reserved), limits of `500m` CPU and `256Mi` memory (maximum).
+- **CORS:** `CORS_ORIGIN` must be the public frontend Route URL (`https://...`). After changing it, apply the ConfigMap and restart the backend:
+  ```
+  oc apply -f openshift/backend/backend-configmap.yaml
+  oc rollout restart deployment/backend
+  ```
+- **Restart behaviour:** if the database is not ready, the backend exits and OpenShift restarts it until MongoDB answers.
+
+### Deploy the database and backend
+
+Run from the repository root, in this order. The database must exist before the backend can connect.
+
+```
+# Database
+oc create secret generic db-secret --from-literal=db_password=<choose-a-password>
+oc apply -f openshift/database/db-pvc.yaml
+oc apply -f openshift/database/db-deployment.yaml
+oc apply -f openshift/database/db-service.yaml
+
+# Backend
+oc create secret generic jwt-secret --from-literal=jwt_secret=<choose-a-secret>
+oc apply -f openshift/backend/backend-configmap.yaml
+oc apply -f openshift/backend/backend-deployment.yaml
+oc apply -f openshift/backend/backend-service.yaml
+```
+
+Check:
+
+```
+oc get pods
+oc get svc
+oc logs deployment/backend
+```
+
+Both pods should be `1/1 Running`, and the backend log should show `MongoDB connected` and `API running`.
+
+### Test the backend API
+
+The public Route is created in the Routes section below. Until then, tunnel into the Service:
+
+```
+oc port-forward svc/backend 3000:3000
+curl http://localhost:3000/health
+```
+
+Then use Postman against `http://localhost:3000` (register, login, orders, admin and courier requests, and a CORS check with an `Origin` header).
+
+## Backend with Source-to-Image (bonus)
+
+Source-to-Image (S2I) lets OpenShift build the backend image itself from the GitHub source, so no image has to be built locally or pushed to Docker Hub.
+
+Files in `openshift/backend/s2i/`:
+
+| File | Object | Purpose |
+|---|---|---|
+| `backend-imagestream.yaml` | ImageStream `backend-s2i` | OpenShift's list of image versions; the build writes into it |
+| `backend-buildconfig.yaml` | BuildConfig `backend-s2i` | Clones the repository and builds with the `nodejs:22-ubi9` builder |
+| `backend-deployment-s2i.yaml` | Deployment `backend` | Same as `backend-deployment.yaml` but uses the image from the ImageStream |
+
+How it works:
+
+1. The BuildConfig clones `https://github.com/hanaraouf/PackageTracking.git` (branch `salma`, folder `backend`).
+2. The `nodejs:22-ubi9` builder runs `npm install` on the source and produces an image that starts with `npm start`.
+3. The image is pushed to the ImageStream as `backend-s2i:latest`.
+4. The Deployment pulls `image-registry.openshift-image-registry.svc:5000/hana6-dev/backend-s2i:latest` from OpenShift's internal registry.
+
+Run:
+
+```
+oc apply -f openshift/backend/s2i/backend-imagestream.yaml
+oc apply -f openshift/backend/s2i/backend-buildconfig.yaml
+oc start-build backend-s2i --follow
+oc apply -f openshift/backend/s2i/backend-deployment-s2i.yaml
+oc rollout status deployment/backend
+```
+
+The repository must be public and the branch must be pushed before the build. After a code change, push it, then run `oc start-build backend-s2i --follow` and `oc rollout restart deployment/backend`.
+
+Both backend Deployments are named `backend`, so apply only one of them: the Docker Hub version or the S2I version.
+
+Command-line shortcut that creates the same objects in one command:
+
+```
+oc new-app nodejs:22-ubi9~https://github.com/hanaraouf/PackageTracking.git#salma --context-dir=backend --name=backend-s2i
+```
+
+
+## Useful `oc` commands
+
+| Command | Purpose |
+|---|---|
+| `oc get pods` | List pods and their status |
+| `oc logs deployment/<name>` | Show a Deployment's logs (`--previous` shows the crashed container) |
+| `oc describe pod -l app=<name>` | Show details and events of a pod |
+| `oc get events` | Show recent cluster events |
+| `oc get endpoints <service>` | Show which pods a Service sends traffic to |
+| `oc rollout restart deployment/<name>` | Restart a Deployment |
+| `oc scale deployment/<name> --replicas=1` | Start a Deployment that was scaled to zero |
+
