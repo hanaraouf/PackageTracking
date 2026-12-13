@@ -1,0 +1,14 @@
+# One run of the pipeline. Uses generateName, so start it with "oc create"
+# (not "oc apply"):   oc create -f openshift/pipeline/pipelinerun.yaml
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  generateName: slb-pipeline-run-
+spec:
+  pipelineRef:
+    name: slb-pipeline
+  params:
+    - name: GIT_REF
+      value: main
+  taskRunTemplate:
+    serviceAccountName: slb-pipeline

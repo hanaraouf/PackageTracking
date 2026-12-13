@@ -9,7 +9,7 @@ spec:
     type: Git
     git:
       uri: https://github.com/hanaraouf/PackageTracking.git
-      ref: salma
+      ref: main
     contextDir: backend
   strategy:
     type: Source

@@ -1,0 +1,53 @@
+# Build both images from GitHub with S2I, roll them out, then test the public Route.
+#
+#   build-backend  ──> deploy-backend  ──┐
+#                                         ├──> verify
+#   build-frontend ──> deploy-frontend ──┘
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: slb-pipeline
+spec:
+  params:
+    - name: GIT_REF
+      type: string
+      default: main
+      description: GitHub branch to build both images from
+  tasks:
+    - name: build-backend
+      taskRef:
+        name: slb-s2i-build
+      params:
+        - name: BUILDCONFIG
+          value: backend-s2i
+        - name: GIT_REF
+          value: $(params.GIT_REF)
+    - name: build-frontend
+      taskRef:
+        name: slb-s2i-build
+      params:
+        - name: BUILDCONFIG
+          value: frontend-s2i
+        - name: GIT_REF
+          value: $(params.GIT_REF)
+    - name: deploy-backend
+      runAfter: [build-backend]
+      taskRef:
+        name: slb-rollout
+      params:
+        - name: DEPLOYMENT
+          value: backend
+    - name: deploy-frontend
+      runAfter: [build-frontend]
+      taskRef:
+        name: slb-rollout
+      params:
+        - name: DEPLOYMENT
+          value: frontend
+    - name: verify
+      runAfter: [deploy-backend, deploy-frontend]
+      taskRef:
+        name: slb-verify
+      params:
+        - name: ROUTE
+          value: frontend

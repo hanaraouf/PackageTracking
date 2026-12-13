@@ -16,6 +16,11 @@ A package delivery tracking app: customers create delivery orders, an admin assi
 | `openshift/database/` | Phase 3: database Secret, PVC, Deployment, Service |
 | `openshift/backend/` | Phase 3: backend ConfigMap, Deployment, Service |
 | `openshift/backend/s2i/` | Phase 3 bonus: backend ImageStream, BuildConfig, S2I Deployment |
+| `openshift/frontend/` | Phase 3: frontend Deployment, Service, Route |
+| `openshift/frontend/s2i/` | Phase 3 bonus: frontend ImageStream, BuildConfig, S2I Deployment |
+| `openshift/pipeline/` | Phase 3 bonus: Tekton Pipeline, Tasks, PipelineRun, ServiceAccount |
+| `openshift/deploy.sh` | Phase 3: deploys everything in the right order |
+| `openshift/cleanup.sh` | Phase 3: removes everything again |
 
 ## How the containers connect
 
@@ -264,6 +269,7 @@ Phase 3 deploys the same three containers on OpenShift (Red Hat Developer Sandbo
 | OpenShift cluster | The Red Hat Developer Sandbox (free) at https://developers.redhat.com/developer-sandbox |
 | `oc` CLI | Sends the YAML files and commands to the cluster (download it from the console: `?` icon, then **Command line tools**) |
 | Git | Clones this repository |
+| Bash | Runs `openshift/deploy.sh` (Linux/macOS terminal, **Git Bash** on Windows, or the console's **Web Terminal**) |
 | Postman or `curl` | Tests the deployed API |
 
 ## Podman concepts and their OpenShift equivalents
@@ -276,6 +282,8 @@ Phase 3 deploys the same three containers on OpenShift (Red Hat Developer Sandbo
 | `-e VAR=value` | **ConfigMap** (settings) and **Secret** (passwords) |
 | `podman volume` | **PVC** (PersistentVolumeClaim, a request for storage) |
 | `-p 8080:8080` | **Route** (public URL) |
+| `podman build` + `podman push` | **BuildConfig** + **ImageStream** (S2I: OpenShift builds the image itself) |
+| Running the commands by hand | **Pipeline** (OpenShift Pipelines / Tekton runs them for you) |
 
 ## Prepare the cluster
 
@@ -283,11 +291,50 @@ Phase 3 deploys the same three containers on OpenShift (Red Hat Developer Sandbo
 2. Paste the `oc login --token=... --server=...` line into a terminal. Do not share or commit the token.
 3. Select the project and check you are in it:
    ```
-   oc project hana6-dev
+   oc project            # shows the current project, e.g. <username>-dev
    oc get pods
    ```
 
-All members must deploy into the same project, because the objects find each other by Service name.
+Everything must be deployed into the same project, because the objects find each other by Service name. The YAML files contain no project name, so they work in any project.
+
+## Quick start: deploy everything with one command
+
+From the repository root (Git Bash on Windows):
+
+```
+bash openshift/deploy.sh
+```
+
+The script runs these steps in order and stops at the first error:
+
+| Step | What it does |
+|---|---|
+| 1. Secrets | Creates `db-secret` and `jwt-secret` with random values. Existing secrets are kept, because MongoDB only reads its password the first time. |
+| 2. Route + CORS | Creates the public Route `frontend`, then sets `CORS_ORIGIN` in `backend-config` to `https://<route host>`. |
+| 3. Database | PVC, Service, Deployment; waits until MongoDB is running. |
+| 4. Backend | Service, ImageStream, BuildConfig, `oc start-build` (S2I), then the Deployment. |
+| 5. Frontend | Same as the backend. |
+| 6. Pipeline | Installs the pipeline definitions (does not run it). |
+| 7. Check | Lists the pods and calls `https://<route host>/healthz`. |
+
+At the end it prints the app URL. The first run takes about 5 to 10 minutes, mostly for the two S2I builds.
+
+Options:
+
+```
+MODE=images bash openshift/deploy.sh     # use the Docker Hub images instead of S2I builds (faster)
+GIT_REF=my-branch bash openshift/deploy.sh   # build from another pushed branch (default: main)
+```
+
+The script is safe to run again: it updates what changed and restarts the backend and frontend.
+
+To remove everything (keeps the database data and secrets unless `DELETE_DATA=1`):
+
+```
+bash openshift/cleanup.sh
+```
+
+The step-by-step sections below do the same thing by hand.
 
 ## Naming contract
 
@@ -301,8 +348,11 @@ These names must match across all YAML files.
 | Secret (JWT) | `jwt-secret` | key `jwt_secret` |
 | ConfigMap (backend) | `backend-config` | non-secret backend settings |
 | PVC | `db-data` | 1Gi, `ReadWriteOnce` |
+| Service (frontend) | `frontend` | port 8080 (named `http`) |
+| Route | `frontend` | public `https://` address, the only way in from the internet |
+| ImageStream / BuildConfig | `backend-s2i`, `frontend-s2i` | S2I builds |
 
-## Database (Member 1)
+## Database
 
 Files in `openshift/database/`:
 
@@ -331,7 +381,7 @@ How it works:
 - **Schema and seed data:** the database image (`database/init/init-db.sh`) creates the unique email index and the admin and courier accounts the first time it starts with an empty volume.
 - **Service:** the default type is `ClusterIP`, so the database is reachable only from inside the cluster. It has no Route, so the internet can never reach it. Only the backend talks to it.
 
-## Backend (Member 2)
+## Backend
 
 Files in `openshift/backend/`:
 
@@ -344,17 +394,13 @@ Files in `openshift/backend/`:
 How it works:
 
 - **ConfigMap:** holds the non-secret settings. The Deployment loads every key as an environment variable with `envFrom`.
-- **Secrets:** the database password comes from Member 1's `db-secret`, and the token-signing secret from `jwt-secret`. Both are mounted as single files with `subPath` (`/run/secrets/db_password` and `/run/secrets/jwt_secret`), and the app reads them through `DB_PASSWORD_FILE` and `JWT_SECRET_FILE`. Create `jwt-secret` with a command, because its value must not be in the repository:
+- **Secrets:** the database password comes from `db-secret`, and the token-signing secret from `jwt-secret`. Both are mounted as single files with `subPath` (`/run/secrets/db_password` and `/run/secrets/jwt_secret`), and the app reads them through `DB_PASSWORD_FILE` and `JWT_SECRET_FILE`. Create `jwt-secret` with a command, because its value must not be in the repository:
   ```
   oc create secret generic jwt-secret --from-literal=jwt_secret=<choose-a-secret>
   ```
 - **Probes:** the readiness probe (`GET /health`) tells OpenShift when the pod may receive traffic, and the liveness probe (`GET /health`) restarts the pod if it stops responding.
 - **Resources:** requests of `100m` CPU and `128Mi` memory (reserved), limits of `500m` CPU and `256Mi` memory (maximum).
-- **CORS:** `CORS_ORIGIN` must be the public frontend Route URL (`https://...`). After changing it, apply the ConfigMap and restart the backend:
-  ```
-  oc apply -f openshift/backend/backend-configmap.yaml
-  oc rollout restart deployment/backend
-  ```
+- **CORS:** `CORS_ORIGIN` must be the public frontend Route URL (`https://...`, exact host, no trailing slash). `deploy.sh` sets it automatically; see [Route and CORS](#route-and-cors).
 - **Restart behaviour:** if the database is not ready, the backend exits and OpenShift restarts it until MongoDB answers.
 
 ### Deploy the database and backend
@@ -387,7 +433,7 @@ Both pods should be `1/1 Running`, and the backend log should show `MongoDB conn
 
 ### Test the backend API
 
-The public Route is created in the Routes section below. Until then, tunnel into the Service:
+The public Route is created in [Route and CORS](#route-and-cors). Until then, tunnel into the Service:
 
 ```
 oc port-forward svc/backend 3000:3000
@@ -410,10 +456,11 @@ Files in `openshift/backend/s2i/`:
 
 How it works:
 
-1. The BuildConfig clones `https://github.com/hanaraouf/PackageTracking.git` (branch `salma`, folder `backend`).
+1. The BuildConfig clones `https://github.com/hanaraouf/PackageTracking.git` (branch `main`, folder `backend`).
 2. The `nodejs:22-ubi9` builder runs `npm install` on the source and produces an image that starts with `npm start`.
 3. The image is pushed to the ImageStream as `backend-s2i:latest`.
-4. The Deployment pulls `image-registry.openshift-image-registry.svc:5000/hana6-dev/backend-s2i:latest` from OpenShift's internal registry.
+4. The Deployment uses `image: backend-s2i:latest`. Because the ImageStream has `lookupPolicy.local: true`, OpenShift finds the image in its internal registry in the current project, so the file works in any project.
+5. The `image.openshift.io/triggers` annotation on the Deployment rolls out the new image automatically after every build.
 
 Run:
 
@@ -425,16 +472,155 @@ oc apply -f openshift/backend/s2i/backend-deployment-s2i.yaml
 oc rollout status deployment/backend
 ```
 
-The repository must be public and the branch must be pushed before the build. After a code change, push it, then run `oc start-build backend-s2i --follow` and `oc rollout restart deployment/backend`.
+The repository must be public and the branch must be pushed before the build. After a code change, push it, then run `oc start-build backend-s2i --follow`. The trigger rolls out the new image.
 
 Both backend Deployments are named `backend`, so apply only one of them: the Docker Hub version or the S2I version.
 
 Command-line shortcut that creates the same objects in one command:
 
 ```
-oc new-app nodejs:22-ubi9~https://github.com/hanaraouf/PackageTracking.git#salma --context-dir=backend --name=backend-s2i
+oc new-app nodejs:22-ubi9~https://github.com/hanaraouf/PackageTracking.git#main --context-dir=backend --name=backend-s2i
 ```
 
+
+## Frontend
+
+Files in `openshift/frontend/`:
+
+| File | Object | Purpose |
+|---|---|---|
+| `frontend-deployment.yaml` | Deployment `frontend` | Runs `docker.io/hala280/slb-frontend:2.0` (nginx, port 8080) |
+| `frontend-service.yaml` | Service `frontend` | Internal address `frontend:8080`, port named `http` |
+| `frontend-route.yaml` | Route `frontend` | The public `https://` address of the app |
+
+How it works:
+
+- The browser loads the Angular app from the frontend and sends every API call to `/api` on the **same address**. The frontend forwards `/api` to the `backend` Service, so the backend and database never need to be public.
+- **Docker Hub image (nginx):** `BACKEND_URL` is `http://backend.<project>.svc.cluster.local:3000`. The project name is filled in from the pod's own namespace (`fieldRef`), because nginx needs the full DNS name.
+- The image runs as non-root on port 8080, and its folders belong to group 0, because OpenShift runs containers as a random user in group 0.
+- **Probes:** readiness and liveness both call `GET /healthz`.
+
+### Frontend with Source-to-Image (bonus)
+
+Files in `openshift/frontend/s2i/`: ImageStream `frontend-s2i`, BuildConfig `frontend-s2i`, and an S2I Deployment named `frontend` (apply only one of the two frontend Deployments).
+
+1. The BuildConfig clones the repository (branch `main`, folder `frontend`) and builds with `nodejs:22-ubi9`.
+2. The builder installs all packages, runs `npm run build` (the Angular production build), then removes the development packages.
+3. The pod starts `node server.js` (a small Node server with no extra packages): it serves the built app, forwards `/api` to `http://backend:3000`, and answers `/healthz`.
+
+```
+oc apply -f openshift/frontend/frontend-service.yaml
+oc apply -f openshift/frontend/s2i/frontend-imagestream.yaml
+oc apply -f openshift/frontend/s2i/frontend-buildconfig.yaml
+oc start-build frontend-s2i --follow
+oc apply -f openshift/frontend/s2i/frontend-deployment-s2i.yaml
+oc rollout status deployment/frontend
+```
+
+## Route and CORS
+
+The Route is the only object reachable from the internet:
+
+```
+oc apply -f openshift/frontend/frontend-route.yaml
+oc get route frontend          # HOST/PORT column = public address
+```
+
+- OpenShift generates the host name (`frontend-<project>.apps....`).
+- `tls.termination: edge`: the OpenShift router handles HTTPS with the cluster certificate, then talks plain HTTP to the pod on port 8080.
+- `insecureEdgeTerminationPolicy: Redirect`: `http://` requests are redirected to `https://`.
+
+**CORS:** the backend only accepts browser requests from the address in `CORS_ORIGIN`. Set it to the Route address (exact host, `https://`, no trailing slash) and restart the backend, because it reads the ConfigMap only at start-up. `deploy.sh` does this automatically:
+
+```
+HOST=$(oc get route frontend -o jsonpath='{.spec.host}')
+oc patch configmap backend-config --type=merge -p "{\"data\":{\"CORS_ORIGIN\":\"https://$HOST\"}}"
+oc rollout restart deployment/backend
+```
+
+The file `backend-configmap.yaml` keeps a `localhost` placeholder, so after `oc apply -f backend-configmap.yaml` run the patch again (or rerun `deploy.sh`).
+
+## Pipeline (bonus)
+
+OpenShift Pipelines (Tekton) runs the whole build and deployment as one automated process. Files in `openshift/pipeline/`:
+
+| File | Objects | Purpose |
+|---|---|---|
+| `pipeline-rbac.yaml` | ServiceAccount `slb-pipeline`, RoleBinding `slb-pipeline-edit` | The identity the pipeline runs as, with `edit` rights in this project |
+| `tasks.yaml` | Tasks `slb-s2i-build`, `slb-rollout`, `slb-verify` | Reusable steps; each runs `oc` in the cluster's CLI image |
+| `pipeline.yaml` | Pipeline `slb-pipeline` | Connects the tasks in order |
+| `pipelinerun.yaml` | PipelineRun | One execution of the pipeline |
+
+```
+build-backend  ──> deploy-backend  ──┐
+                                      ├──> verify
+build-frontend ──> deploy-frontend ──┘
+```
+
+- **build-backend / build-frontend** (in parallel): `oc start-build ... --follow --wait` with the S2I BuildConfigs.
+- **deploy-backend / deploy-frontend:** `oc rollout restart` and wait until the new pods are ready.
+- **verify:** calls `https://<route>/healthz` (expects 200) and `POST /api/auth/login` with an unknown user (expects 401). A 401 can only come back if the frontend, backend and database are all working.
+
+Run it (after `deploy.sh`, which installs the definitions):
+
+```
+oc apply -f openshift/pipeline/pipeline-rbac.yaml -f openshift/pipeline/tasks.yaml -f openshift/pipeline/pipeline.yaml
+oc create -f openshift/pipeline/pipelinerun.yaml
+oc get pipelinerun
+```
+
+`oc create` (not `apply`) is needed because the PipelineRun uses `generateName`, so every run gets a new name. Watch the run in the web console under **Pipelines → PipelineRuns** (or `tkn pipelinerun logs -f --last` if the `tkn` CLI is installed). To build another branch, change `GIT_REF` in `pipelinerun.yaml`.
+
+## Kubernetes and OpenShift objects used
+
+| Object | Used for | Files |
+|---|---|---|
+| **Deployment** | Keeps the right number of pods running and replaces them on updates or crashes | `*-deployment.yaml` |
+| **Pod** | The running container(s); created by the Deployment, never written by hand | (none) |
+| **Service** | A stable internal name and address in front of the pods (`database`, `backend`, `frontend`) | `*-service.yaml` |
+| **Route** (OpenShift) | Public HTTPS address that sends outside traffic to a Service | `frontend-route.yaml` |
+| **ConfigMap** | Non-secret settings, loaded as environment variables | `backend-configmap.yaml` |
+| **Secret** | Passwords, mounted as files under `/run/secrets` | created by `deploy.sh` |
+| **PersistentVolumeClaim** | Storage for MongoDB that survives pod restarts | `db-pvc.yaml` |
+| **ImageStream** (OpenShift) | Tracks image versions in the internal registry | `s2i/*-imagestream.yaml` |
+| **BuildConfig** (OpenShift) | How to build an image from GitHub source (S2I) | `s2i/*-buildconfig.yaml` |
+| **Build** | One run of a BuildConfig | created by `oc start-build` |
+| **Task / Pipeline / PipelineRun** (Tekton) | Automated build-and-deploy steps | `openshift/pipeline/` |
+| **ServiceAccount / RoleBinding** | Identity and permissions for the pipeline | `pipeline-rbac.yaml` |
+
+## Web console and CLI equivalents
+
+Everything can be done in the web console or with `oc`. The YAML files are what both produce.
+
+| Web console (Developer view) | `oc` command |
+|---|---|
+| **+Add → Container images** | `oc apply -f <deployment>.yaml -f <service>.yaml` |
+| **+Add → Import from Git** (S2I) | `oc apply -f s2i/...` then `oc start-build <name> --follow` (or `oc new-app nodejs:22-ubi9~<repo-url> --context-dir=<folder>`) |
+| Tick **Create a route** | `oc apply -f openshift/frontend/frontend-route.yaml` (or `oc expose service/frontend`) |
+| **Secrets → Create → Key/value secret** | `oc create secret generic <name> --from-literal=<key>=<value>` |
+| **ConfigMaps → Create** | `oc apply -f backend-configmap.yaml` |
+| **PersistentVolumeClaims → Create** | `oc apply -f db-pvc.yaml` |
+| **Topology → Start build** | `oc start-build <buildconfig> --follow` |
+| **Pipelines → Start** | `oc create -f openshift/pipeline/pipelinerun.yaml` |
+| Pod **Logs** tab | `oc logs deployment/<name>` |
+| Any object → **YAML** tab | `oc get <type>/<name> -o yaml` |
+
+## Check that it works
+
+```
+oc get pods                              # all 1/1 Running (build pods show Completed)
+oc get route frontend                    # the public address
+oc get buildconfig,imagestream,builds    # S2I bonus
+oc get pipeline,pipelinerun              # pipeline bonus
+```
+
+Then open the Route address, register a user, log in, and create an order. Log in as `admin@gmail.com` / `Test@1234` to assign a courier, and as `courier1@gmail.com` / `Test@1234` to update the order.
+
+## Developer Sandbox notes
+
+- The Sandbox scales idle Deployments to zero after a while. Before testing or recording, run `oc get pods`. If something is missing, run `oc scale deployment/database deployment/backend deployment/frontend --replicas=1`, or rerun `deploy.sh`.
+- The S2I builds clone the public GitHub repository, so the repository must stay public and the branch in `GIT_REF` must be pushed.
+- If a build fails with `OOMKilled`, the Sandbox memory limit was too low for the Angular build: run `MODE=images bash openshift/deploy.sh` to use the Docker Hub images instead.
 
 ## Useful `oc` commands
 
