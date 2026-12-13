@@ -32,6 +32,10 @@ COPY --chmod=755 nginx/25-listen-ipv6.sh /docker-entrypoint.d/25-listen-ipv6.sh
 # Files stay owned by root, so the nginx user can read them but not change them.
 COPY --from=build /app/dist/packagetracking-frontend/browser /usr/share/nginx/html
 
+# OpenShift runs the container as a random user in group 0, so give group 0 the owner's permissions
+USER root
+RUN chgrp -R 0 /etc/nginx /var/cache/nginx \
+ && chmod -R g=u /etc/nginx /var/cache/nginx
 USER 101
 
 EXPOSE 8080
