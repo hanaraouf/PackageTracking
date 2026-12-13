@@ -4,6 +4,10 @@ metadata:
   name: backend
   labels:
     app: backend
+  annotations:
+    # Roll out automatically whenever a new build is pushed to the ImageStream
+    image.openshift.io/triggers: >-
+      [{"from":{"kind":"ImageStreamTag","name":"backend-s2i:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"backend\")].image"}]
 spec:
   replicas: 1
   selector:
@@ -16,7 +20,8 @@ spec:
     spec:
       containers:
         - name: backend
-          image: image-registry.openshift-image-registry.svc:5000/hana6-dev/backend-s2i:latest
+          # Short name works in any project because the ImageStream has lookupPolicy.local: true
+          image: backend-s2i:latest
           ports:
             - containerPort: 3000
           envFrom:

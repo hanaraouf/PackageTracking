@@ -1,0 +1,99 @@
+# Three small Tekton Tasks used by the pipeline. Each one runs "oc" inside the
+# cluster's own CLI image, against the project the pipeline runs in.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: slb-s2i-build
+spec:
+  description: Starts an S2I build from a BuildConfig and waits until it finishes.
+  params:
+    - name: BUILDCONFIG
+      type: string
+    - name: GIT_REF
+      type: string
+      default: ""
+      description: Branch to build. Empty keeps the branch set in the BuildConfig.
+    - name: CLI_IMAGE
+      type: string
+      default: image-registry.openshift-image-registry.svc:5000/openshift/cli:latest
+  steps:
+    - name: build
+      image: $(params.CLI_IMAGE)
+      env:
+        - name: BC
+          value: $(params.BUILDCONFIG)
+        - name: REF
+          value: $(params.GIT_REF)
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+        if [ -n "$REF" ]; then
+          oc patch "bc/$BC" --type=merge -p "{\"spec\":{\"source\":{\"git\":{\"ref\":\"$REF\"}}}}"
+        fi
+        echo "Building $BC from branch: $(oc get "bc/$BC" -o jsonpath='{.spec.source.git.ref}')"
+        oc start-build "$BC" --follow --wait
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: slb-rollout
+spec:
+  description: Restarts a Deployment so it runs the newest image, and waits until it is ready.
+  params:
+    - name: DEPLOYMENT
+      type: string
+    - name: CLI_IMAGE
+      type: string
+      default: image-registry.openshift-image-registry.svc:5000/openshift/cli:latest
+  steps:
+    - name: rollout
+      image: $(params.CLI_IMAGE)
+      env:
+        - name: DEPLOY
+          value: $(params.DEPLOYMENT)
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+        oc rollout restart "deployment/$DEPLOY"
+        oc rollout status "deployment/$DEPLOY" --timeout=300s
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: slb-verify
+spec:
+  description: Calls the public Route to check the frontend, backend and database all answer.
+  params:
+    - name: ROUTE
+      type: string
+      default: frontend
+    - name: CLI_IMAGE
+      type: string
+      default: image-registry.openshift-image-registry.svc:5000/openshift/cli:latest
+  steps:
+    - name: verify
+      image: $(params.CLI_IMAGE)
+      env:
+        - name: ROUTE
+          value: $(params.ROUTE)
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+        HOST=$(oc get route "$ROUTE" -o jsonpath='{.spec.host}')
+        URL="https://$HOST"
+        # Use curl from this image if it has one, otherwise from the backend pod
+        if command -v curl >/dev/null 2>&1; then CURL=(curl); else CURL=(oc exec deploy/backend -- curl); fi
+
+        # 1. frontend is up
+        code=$("${CURL[@]}" -sk -o /dev/null -w '%{http_code}' "$URL/healthz")
+        echo "GET  $URL/healthz        -> $code"
+        [ "$code" = "200" ] || { echo "Frontend is not answering"; exit 1; }
+
+        # 2. login with an unknown user: goes frontend -> backend -> database,
+        #    so 401 proves the whole chain works (500 or 502 would mean it is broken)
+        code=$("${CURL[@]}" -sk -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+          -d '{"email":"pipeline-check@example.com","password":"x"}' "$URL/api/auth/login")
+        echo "POST $URL/api/auth/login -> $code (401 expected)"
+        [ "$code" = "401" ] || { echo "Backend or database is not answering"; exit 1; }
+
+        echo "App is live at $URL"

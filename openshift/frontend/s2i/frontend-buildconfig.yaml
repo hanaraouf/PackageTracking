@@ -9,7 +9,7 @@ spec:
     type: Git
     git:
       uri: https://github.com/hanaraouf/PackageTracking.git
-      ref: maroska
+      ref: main
     contextDir: frontend
   strategy:
     type: Source

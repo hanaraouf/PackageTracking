@@ -4,6 +4,10 @@ metadata:
   name: frontend
   labels:
     app: frontend
+  annotations:
+    # Roll out automatically whenever a new build is pushed to the ImageStream
+    image.openshift.io/triggers: >-
+      [{"from":{"kind":"ImageStreamTag","name":"frontend-s2i:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"frontend\")].image"}]
 spec:
   replicas: 1
   selector:
@@ -22,6 +26,9 @@ spec:
           env:
             - name: NODE_CMD
               value: "node server.js"
+            # Fallback for builder versions without NODE_CMD: runs "npm run start:openshift" (node server.js)
+            - name: NPM_RUN
+              value: start:openshift
             - name: PORT
               value: "8080"
             - name: BACKEND_URL

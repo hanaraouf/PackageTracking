@@ -1,0 +1,20 @@
+# Public HTTPS address of the app. OpenShift generates the host name
+# (frontend-<project>.apps...). TLS ends at the router ("edge"), and plain
+# http:// requests are redirected to https://.
+# Only the frontend gets a Route: the backend and database stay internal.
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: frontend
+  labels:
+    app: frontend
+spec:
+  to:
+    kind: Service
+    name: frontend
+    weight: 100
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
