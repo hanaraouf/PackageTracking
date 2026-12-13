@@ -504,7 +504,7 @@ How it works:
 
 Files in `openshift/frontend/s2i/`: ImageStream `frontend-s2i`, BuildConfig `frontend-s2i`, and an S2I Deployment named `frontend` (apply only one of the two frontend Deployments).
 
-1. The BuildConfig clones the repository (branch `main`, folder `frontend`) and builds with `nodejs:22-ubi9`.
+1. The BuildConfig clones the repository (branch `main`, folder `frontend`) and builds with Red Hat's public Node.js 22 S2I builder, `registry.access.redhat.com/ubi9/nodejs-22:latest`. The cluster's own `nodejs:22-ubi9` image has Node 22.16, which is too old for Angular 22 (it needs 22.22.3 or newer).
 2. The builder installs all packages, runs `npm run build` (the Angular production build), then removes the development packages.
 3. The pod starts `node server.js` (a small Node server with no extra packages): it serves the built app, forwards `/api` to `http://backend:3000`, and answers `/healthz`.
 
