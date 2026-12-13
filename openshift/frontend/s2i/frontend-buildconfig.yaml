@@ -14,10 +14,11 @@ spec:
   strategy:
     type: Source
     sourceStrategy:
+      # Red Hat's public Node.js 22 S2I builder. The cluster's own nodejs:22-ubi9 copy
+      # is Node 22.16, which is too old for Angular 22 (needs 22.22.3 or newer).
       from:
-        kind: ImageStreamTag
-        namespace: openshift
-        name: nodejs:22-ubi9
+        kind: DockerImage
+        name: registry.access.redhat.com/ubi9/nodejs-22:latest
   output:
     to:
       kind: ImageStreamTag
