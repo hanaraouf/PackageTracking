@@ -1,0 +1,9 @@
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: frontend-s2i
+  labels:
+    app: frontend
+spec:
+  lookupPolicy:
+    local: true
